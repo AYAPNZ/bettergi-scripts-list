@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>提瓦特后勤司 · 配置工具</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="navigation">
+      <a class="brand" href="#orders">
+        <span class="brand-mark" aria-hidden="true"><span></span></span>
+        <span>提瓦特后勤司<small>配置工具</small></span>
+      </a>
+      <nav aria-label="功能页签">
+        <a data-tab="orders" href="#orders"><span aria-hidden="true">◫</span>短期订单</a>
+        <a data-tab="targets" href="#targets"><span aria-hidden="true">◇</span>长期目标</a>
+        <a data-tab="routes" href="#routes"><span aria-hidden="true">⌘</span>队伍与路线指派</a>
+        <a data-tab="dashboard" href="#dashboard"><span aria-hidden="true">▥</span>路线效率与状态</a>
+        <a data-tab="settings" href="#settings"><span aria-hidden="true">≡</span>权重与全局设置</a>
+      </nav>
+      <div class="local"><i></i>本地配置</div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <label class="account">查看账户 <input id="account" list="accounts" autocomplete="off" maxlength="140"></label>
+        <datalist id="accounts"></datalist>
+        <button class="button" id="sync" type="button">同步 BetterGI 下拉列表</button>
+      </header>
+      <main>
+        <p class="status" id="status" role="status" aria-live="polite">正在读取本地配置…</p>
+        <div id="view" class="view" aria-busy="true"></div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

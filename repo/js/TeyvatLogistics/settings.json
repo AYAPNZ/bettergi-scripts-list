@@ -1,0 +1,15 @@
+[
+  { "name": "runMode", "type": "select", "label": "运行模式", "default": "正常调度执行", "options": ["正常调度执行", "仅刷新下拉列表与路线索引", "仅校准目标物品背包库存"] },
+  { "name": "accountName", "type": "input-text", "label": "账户名称（分别记录库存、冷却、配额和进度）", "default": "默认账户" },
+  { "name": "orderFile", "type": "select", "label": "短期订单", "default": "(不使用短期订单)", "options": ["(不使用短期订单)", "default"] },
+  { "name": "targetFile", "type": "select", "label": "长期目标", "default": "(不使用长期目标)", "options": ["(不使用长期目标)", "default"] },
+  { "name": "timeBudgetMinutes", "type": "input-text", "label": "耗时预算（分钟，0 或留空表示不限时）", "default": "30" },
+  { "name": "stopAtTime", "type": "input-text", "label": "本地截止时间（HH:mm，可留空）", "default": "" },
+  { "name": "allowShopPurchase", "type": "checkbox", "label": "允许商店购买（后续版本启用）", "default": false },
+  { "name": "maxMoraBudget", "type": "input-text", "label": "单次运行摩拉预算（后续版本启用）", "default": "50000" },
+  { "name": "exploreRatio", "type": "input-text", "label": "未实测路线预算占比（0–1）", "default": "0.2" },
+  { "name": "nodeMatchRadius", "type": "input-text", "label": "同点位距离半径（米，3–5）", "default": "4" },
+  { "name": "nodeDedupWindowSec", "type": "input-text", "label": "同点位访问去重窗口（秒）", "default": "5" },
+  { "name": "pickerEnableRepeatF", "type": "checkbox", "label": "启用优化拾取器连点", "default": false },
+  { "name": "pickerExtraBlackList", "type": "input-text", "label": "优化拾取器额外黑名单（逗号分隔）", "default": "" }
+]

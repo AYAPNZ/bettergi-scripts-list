@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "name": "TeyvatLogistics",
+  "version": "0.1.0",
+  "bgi_version": "0.67.0",
+  "description": "提瓦特后勤司：按订单与库存目标调度采集路线，记录收益、刷新点位和实测效率。",
+  "main": "main.js",
+  "settings_ui": "settings.json",
+  "saved_files": ["pathing/", "local/", "record/"],
+  "allow_js_notification": true,
+  "authors": [{ "name": "TeyvatLogistics 维护者" }],
+  "tags": ["采集", "调度", "背包"]
+}

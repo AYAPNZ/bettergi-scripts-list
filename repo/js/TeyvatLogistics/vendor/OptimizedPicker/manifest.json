@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "name": "纯JS优化拾取器",
+  "version": "1.6.1",
+  "bgi_version": "0.44.8",
+  "description": "用莫版图集和 Lab OCR 识别 F 交互条，支持堆叠计数、可选连点和双向滚轮切行。",
+  "main": "main.js",
+  "settings_ui": "settings.json",
+  "saved_files": ["summary.txt", "results.json", "learned-templates.json"]
+}

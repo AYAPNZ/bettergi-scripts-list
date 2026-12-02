@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "recipes": {
+    "甜甜花酿鸡": { "type": "cooking", "outputQty": 1, "ingredients": [{ "item": "禽肉", "quantity": 2 }, { "item": "甜甜花", "quantity": 2 }] },
+    "提瓦特煎蛋": { "type": "cooking", "outputQty": 1, "ingredients": [{ "item": "鸟蛋", "quantity": 1 }] },
+    "烤蘑菇披萨": { "type": "cooking", "outputQty": 1, "ingredients": [{ "item": "蘑菇", "quantity": 4 }, { "item": "面粉", "quantity": 3 }, { "item": "卷心菜", "quantity": 2 }, { "item": "奶酪", "quantity": 1 }] },
+    "面粉": { "type": "processing", "outputQty": 1, "ingredients": [{ "item": "小麦", "quantity": 1 }] },
+    "糖": { "type": "processing", "outputQty": 1, "ingredients": [{ "item": "甜甜花", "quantity": 2 }] },
+    "奶酪": { "type": "processing", "outputQty": 1, "ingredients": [{ "item": "牛奶", "quantity": 3 }] },
+    "火腿": { "type": "processing", "outputQty": 1, "ingredients": [{ "item": "兽肉", "quantity": 2 }, { "item": "盐", "quantity": 1 }] },
+    "果酱": { "type": "processing", "outputQty": 1, "ingredients": [{ "item": "日落果", "quantity": 3 }, { "item": "树莓", "quantity": 2 }, { "item": "糖", "quantity": 1 }] },
+    "浓缩树脂": { "type": "alchemy", "outputQty": 1, "ingredients": [{ "item": "晶核", "quantity": 1 }, { "item": "原粹树脂", "quantity": 40 }, { "item": "摩拉", "quantity": 100 }] },
+    "燃愿玛瑙断片": { "type": "alchemy", "outputQty": 1, "ingredients": [{ "item": "燃愿玛瑙碎屑", "quantity": 3 }] },
+    "燃愿玛瑙块": { "type": "alchemy", "outputQty": 1, "ingredients": [{ "item": "燃愿玛瑙断片", "quantity": 3 }] },
+    "果酿饵": { "type": "alchemy", "outputQty": 10, "ingredients": [{ "item": "日落果", "quantity": 1 }, { "item": "小麦", "quantity": 1 }] },
+    "赤糜饵": { "type": "alchemy", "outputQty": 10, "ingredients": [{ "item": "血斛", "quantity": 1 }, { "item": "禽肉", "quantity": 1 }] },
+    "蠕虫假饵": { "type": "alchemy", "outputQty": 10, "ingredients": [{ "item": "史莱姆凝液", "quantity": 1 }, { "item": "树莓", "quantity": 1 }] },
+    "飞蝇假饵": { "type": "alchemy", "outputQty": 10, "ingredients": [{ "item": "绯樱绣球", "quantity": 1 }, { "item": "马尾", "quantity": 1 }] }
+  }
+}
