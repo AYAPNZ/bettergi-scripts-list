@@ -1,0 +1,21 @@
+[
+  { "name": "durationSeconds", "type": "input-text", "label": "运行秒数（0 为持续运行，其他值 5–3600）", "default": "60" },
+  { "name": "frameIntervalMs", "type": "input-text", "label": "帧间隔（毫秒，0–1000）", "default": "25" },
+  { "name": "pickKey", "type": "input-text", "label": "交互拾取按键", "default": "F" },
+  { "name": "matchThreshold", "type": "input-text", "label": "莫版匹配阈值（0.5–1）", "default": "0.85" },
+  { "name": "interactionDelayMs", "type": "input-text", "label": "按 F 后等待（毫秒，0–500）", "default": "96" },
+  { "name": "enableRepeatF", "type": "checkbox", "label": "启用同帧连续拾取（连点）", "default": false },
+  { "name": "repeatFIntervalMs", "type": "input-text", "label": "连续拾取间隔（毫秒，仅开启连点时生效）", "default": "20" },
+  { "name": "confirmIntervalMs", "type": "input-text", "label": "二次确认间隔（毫秒，0 关闭）", "default": "0" },
+  { "name": "fadeInGraceFrames", "type": "input-text", "label": "渐显宽限帧数（0–5，0 关闭）", "default": "2" },
+  { "name": "enableOcrFallback", "type": "checkbox", "label": "模板未过阈时启用去背景 OCR", "default": true },
+  { "name": "enableAutoLearn", "type": "checkbox", "label": "缺失模板时自动截取并学习（写入 learned-templates.json）", "default": true },
+  { "name": "autoLearnPolicy", "type": "select", "label": "自动学习策略", "options": ["仅已知采集物字典与白名单（推荐，安全）", "已知字典＋彩色图标未知物（3帧稳定）"], "default": "仅已知采集物字典与白名单（推荐，安全）" },
+  { "name": "ocrPickPolicy", "type": "select", "label": "OCR 拾取策略", "options": ["仅白名单放行（推荐，防误点NPC）", "除黑名单外全部放行"], "default": "仅白名单放行（推荐，防误点NPC）" },
+  { "name": "enableScroll", "type": "checkbox", "label": "安全滚轮切行", "default": true },
+  { "name": "filterMode", "type": "select", "label": "拾取名单模式", "options": ["黑名单模式（莫版全集减黑名单）", "白名单模式（仅拾取白名单）"], "default": "黑名单模式（莫版全集减黑名单）" },
+  { "name": "extraWhiteList", "type": "input-text", "label": "额外白名单（逗号、顿号或分号分隔）", "default": "" },
+  { "name": "extraBlackList", "type": "input-text", "label": "额外黑名单（逗号、顿号或分号分隔）", "default": "" },
+  { "name": "dryRun", "type": "checkbox", "label": "演练模式，只识别与记录", "default": false },
+  { "name": "saveReport", "type": "checkbox", "label": "结束时保存拾取报告", "default": true }
+]
