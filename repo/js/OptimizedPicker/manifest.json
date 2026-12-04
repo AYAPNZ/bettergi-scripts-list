@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "name": "OptimizedPicker",
-  "version": "1.6.1",
+  "version": "1.6.3",
   "tags": ["拾取", "采集"],
   "bgi_version": "0.67",
   "description": "用莫版图集和 Lab OCR 识别 F 交互条，支持堆叠计数、可选连点、白手活物专桶、单色交互熔断与电梯式双向滚轮切行。",

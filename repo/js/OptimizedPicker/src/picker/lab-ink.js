@@ -67,6 +67,98 @@ export function createPackedBmpReader({ Mat, oc, host }, checkCancelled = () => 
     };
 }
 
+export function createEarlyFadeInk(runtime, now = Date.now, checkCancelled = () => {}, fixedWidth = 0) {
+    const { oc, host } = runtime;
+    const cv = oc.Cv2;
+    const resources = [];
+    const make = (...args) => scratch(runtime, resources, ...args);
+    const out = (target, action) => write(oc, target.mat, action);
+    const { CV_8UC1 } = oc.MatType;
+    const { Row, Column } = oc.ReduceDimension;
+    const { Avg, Max } = oc.ReduceTypes;
+    const zero = new oc.Scalar(0);
+    let topRow, botRow, bgRow, bgValue, bgFull, diffBgr, delta, fgMask, inkMask, earlyInk, min, max;
+    try {
+        [topRow, botRow, bgRow, bgValue, bgFull, diffBgr, delta, fgMask, inkMask] =
+            Array.from({ length: 9 }, () => make());
+        earlyInk = fixedWidth ? make(H, fixedWidth, CV_8UC1) : make();
+        min = host.newVar(host.toDouble(0));
+        max = host.newVar(host.toDouble(0));
+    } catch (error) {
+        disposeAll(resources);
+        throw error;
+    }
+
+    function reduceBgr(src, rows, dest) {
+        using(src.Reshape(1, rows), flat => using(oc.InputArray.Create(flat), input =>
+            write(oc, dest, dst => cv.Reduce(input, dst, Column, Max, -1))));
+    }
+
+    function convert(bgr) {
+        const start = now();
+        checkCancelled();
+        const width = bgr.Cols;
+        if (bgr.Rows !== H || width < 1 || width > 280 || (fixedWidth && width !== fixedWidth)
+            || bgr.Channels() !== 3 || bgr.Depth() !== 0) {
+            throw new Error("淡入灰度化需要 1～280×28 的 CV_8UC3 Mat");
+        }
+        const average = (y, dest) => using(bgr.SubMat(y, y + 2, 0, width), sub =>
+            using(oc.InputArray.Create(sub), input => out(dest, dst => cv.Reduce(input, dst, Row, Avg, -1))));
+        average(0, topRow);
+        average(H - 2, botRow);
+        out(bgRow, dst => cv.AddWeighted(topRow.input, 0.5, botRow.input, 0.5, 0, dst));
+        bgValue.mat.Create(width, 1, CV_8UC1);
+        reduceBgr(bgRow.mat, width, bgValue.mat);
+        const bgVMean = cv.Mean(bgValue.input).Val0;
+        let maxVal = 0, fgCount = 0, maxX = 0;
+        earlyInk.mat.Create(H, width, CV_8UC1);
+        const result = active => {
+            if (!active) earlyInk.mat.SetTo(zero);
+            return { ink: earlyInk.mat, active, bgVMean, maxVal, fgCount, maxX,
+                estLen: estimateLength(maxX), ms: now() - start };
+        };
+        if (bgVMean > 205) return result(false);
+
+        out(bgFull, dst => cv.Repeat(bgRow.input, H, 1, dst));
+        using(oc.InputArray.Create(bgr), input => out(diffBgr, dst => cv.Subtract(input, bgFull.input, dst)));
+        delta.mat.Create(H, width, CV_8UC1);
+        using(delta.mat.Reshape(1, H * width), flat => reduceBgr(diffBgr.mat, H * width, flat));
+
+        const stretch = using(delta.mat.SubMat(2, H - 2, 0, width), inner =>
+            using(oc.InputArray.Create(inner), input => {
+                cv.MinMaxLoc(input, min.out, max.out);
+                maxVal = Number(max.value);
+                if (maxVal < 18) return null;
+                const countAtLeast = value => {
+                    out(fgMask, dst => cv.Threshold(input, dst, value - 1, 255, oc.ThresholdTypes.Binary));
+                    return cv.CountNonZero(fgMask.input);
+                };
+                fgCount = countAtLeast(12);
+                if (fgCount < 40) return null;
+                const quota = Math.max(1, fgCount - Math.floor(fgCount * 0.90));
+                let low = 12, high = Math.round(maxVal);
+                while (low < high) {
+                    const mid = Math.floor((low + high + 1) / 2);
+                    if (countAtLeast(mid) >= quota) low = mid;
+                    else high = mid - 1;
+                }
+                const hi = Math.max(22, low);
+                return { hi, lo: Math.max(8, Math.round(hi * 0.25)) };
+            }));
+        if (!stretch) return result(false);
+
+        const { lo, hi } = stretch;
+        const gain = 255 / (hi - lo);
+        out(earlyInk, dst => delta.mat.ConvertTo(dst, CV_8UC1, gain, -lo * gain));
+        out(inkMask, dst => cv.Threshold(earlyInk.input, dst, 127, 255, oc.ThresholdTypes.Binary));
+        const bounds = cv.BoundingRect(inkMask.input);
+        maxX = Math.max(0, bounds.X + bounds.Width - 1);
+        return result(true);
+    }
+
+    return { convert, ink: earlyInk.mat, close: () => disposeAll(resources) };
+}
+
 export function createNativeLab(runtime, now = Date.now, checkCancelled = () => {}, fixedWidth = 0) {
     const { oc } = runtime;
     const cv = oc.Cv2;

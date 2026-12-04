@@ -32,7 +32,7 @@ async function main() {
         const milestones = [15, 10, 5].filter(seconds => seconds < cfg.durationSeconds);
         log.info("纯JS优化拾取器开始运行，图集 {AtlasMs} ms", picker.startup.atlasMs.toFixed(2));
         for (let t = now(); !cancelled() && t < deadline; t = now()) {
-            await picker.tick();
+            const step = await picker.tick();
             const remaining = deadline - now();
             if (remaining > 0 && remaining <= milestones[0] * 1000) {
                 while (milestones.length && remaining <= milestones[0] * 1000) milestones.shift();
@@ -40,7 +40,11 @@ async function main() {
                 log.info("剩余 {Seconds}s | 扫描 {Frames} 帧 | 按 F {Picks} 次 | 方案 A 平均 {SchemeMs} ms",
                     Math.ceil(remaining / 1000), p.frameCount, p.pickCount, p.schemeMeanMs?.toFixed(2) ?? "—");
             }
-            if (!cancelled() && remaining > 0) await sleep(Math.min(cfg.frameIntervalMs, Math.floor(remaining)));
+            // 成功拾取与滚轮已在 tick 内等待，淡入期间更快复查下一帧。
+            const interval = step?.status === "picked" || step?.status === "scroll" ? 0
+                : step?.status === "fade_wait" ? Math.min(cfg.frameIntervalMs, 8) : cfg.frameIntervalMs;
+            const waitMs = Math.min(interval, Math.floor(remaining));
+            if (!cancelled() && waitMs > 0) await sleep(waitMs);
         }
         if (cancelled()) status = "cancelled";
     } catch (error) {

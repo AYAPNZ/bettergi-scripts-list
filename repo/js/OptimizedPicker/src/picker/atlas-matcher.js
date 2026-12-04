@@ -1,6 +1,6 @@
 import { decodeBase64, encodeBase64 } from "./bitmap.js";
 import { DEFAULT_BLACKLIST, isValidItemName } from "./filter.js";
-import { createNativeLab, createPackedBmpReader } from "./lab-ink.js";
+import { createEarlyFadeInk, createNativeLab, createPackedBmpReader } from "./lab-ink.js";
 import { COARSE_SIZE, COLOR_NAMES, coarseSimilarity, describeCoarse, lengthOrder, selectTop8 } from "./match-math.js";
 import { disposeAll, keep, scratch, using, write } from "./native.js";
 import { normalizeText } from "./ocr-fallback.js";
@@ -20,8 +20,10 @@ export const WHITE_HAND_CREATURES = Object.freeze([
     "青蛙", "泥蛙", "蓝蛙", "丛林树蛙", "红角蜥", "绿角蜥", "蓝角蜥", "赤尾蜥", "嗜髓蜥",
     "太阳蟹", "将军蟹", "海蓝蟹", "薄红蟹", "黄金蟹", "蓝鳍鲈鱼", "黄金鲈鱼", "黑背鲈鱼",
     "晴天鳅鳅", "落日鳅鳅", "金鳅鳅", "流沙鳗鳗", "深海鳗鳗", "藤纹陆鳗鳗", "赤鳍陆鳗鳗",
-    "蝴蝶", "萤火虫", "吉光虫", "冰魄虫", "固晶甲虫", "晶矿虫", "月萤虫", "燃素蜜虫",
+    "蝴蝶", "萤火虫", "吉光虫", "冰魄虫", "固晶甲虫", "晶矿虫", "月萤虫", "燃素蜜虫", "子探测单元",
 ]);
+
+export const WHITE_SETTINGS_ITEMS = Object.freeze(["镇压沙暴"]);
 
 const grayGreen = Object.freeze(["灰", "绿"]);
 const grayGreenBlue = Object.freeze(["灰", "绿", "蓝"]);
@@ -40,6 +42,16 @@ export const MULTI_RARITY_ARTIFACT_COLORS = Object.freeze({
 
 export function isMultiRarityArtifact(name) {
     return MULTI_RARITY_ARTIFACT_COLORS[normalizeText(name)] !== undefined;
+}
+
+export function normalizeWhiteHandItems(names) {
+    if (!Array.isArray(names) || names.some(name => typeof name !== "string")) return null;
+    const normalized = names.map(normalizeText);
+    return normalized.every(isValidItemName) ? [...new Set(normalized)].sort() : null;
+}
+
+export function canMatchEarlyFade(name) {
+    return normalizeText(name) !== "调查";
 }
 
 function hasRegisteredTemplate(name, color, templateNames, templateKeys) {
@@ -70,13 +82,19 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
     const ncc = oc.TemplateMatchModes.CCoeffNormed;
     const buckets = new Map();
     const handBuckets = new Map();
+    const settingsBuckets = new Map();
+    const uniqueBuckets = new Map();
+    const uniqueNames = new Set();
     const inkViews = new Map();
+    const earlyInkViews = new Map();
+    let whiteHandSet, whiteSettingsSet;
     const templateKeys = new Set();
     const templateNames = new Set();
     const learnedTemplates = [];
     const timings = {};
     let uploadBuffer;
     let lab, alignmentLab, alignmentHalf, reader, marker, markerSearch, emptyLeft, emptyRight, normalCoarseInput, seedViews, halfInk;
+    let earlyFade, earlyCoarseInput, earlyHalfInk;
     let normalCoarse, packedNormal, response, seedDest, maximum, maxLocation, extrema;
 
     function close() {
@@ -84,11 +102,17 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         inkViews.clear();
         buckets.clear();
         handBuckets.clear();
+        settingsBuckets.clear();
+        uniqueBuckets.clear();
+        uniqueNames.clear();
+        earlyInkViews.clear();
         templateKeys.clear();
         templateNames.clear();
         try { disposeAll(resources); } finally {
             try { reader?.close(); } finally {
-                try { alignmentLab?.close(); } finally { lab?.close(); }
+                try { alignmentLab?.close(); } finally {
+                    try { earlyFade?.close(); } finally { lab?.close(); }
+                }
             }
         }
     }
@@ -103,10 +127,11 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         return `${color}:${len}`;
     }
 
-    function inkInput(left, right) {
+    function inkInput(left, right, fade = false) {
+        const views = fade ? earlyInkViews : inkViews;
         const key = left * W + right;
-        if (!inkViews.has(key)) inkViews.set(key, input(view(lab.ink, 0, H, left, right)));
-        return inkViews.get(key);
+        if (!views.has(key)) views.set(key, input(view(fade ? earlyFade.ink : lab.ink, 0, H, left, right)));
+        return views.get(key);
     }
 
     function hasTemplate(name, color) {
@@ -125,9 +150,24 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         if (!buckets.has(key)) buckets.set(key, []);
         buckets.get(key).push(t);
         const name = normalizeText(t.name);
-        if (white && WHITE_HAND_CREATURES.includes(name)) {
+        const handEligible = white && name !== "调查" && whiteHandSet.has(name);
+        const settingsEligible = white && name !== "调查" && whiteSettingsSet.has(name);
+        const earlyEligible = canMatchEarlyFade(name) && !whiteSettingsSet.has(name) && !uniqueNames.has(name);
+        if (handEligible) {
             if (!handBuckets.has(t.len)) handBuckets.set(t.len, []);
             handBuckets.get(t.len).push(t);
+        }
+        if (settingsEligible) {
+            if (!settingsBuckets.has(t.len)) settingsBuckets.set(t.len, []);
+            settingsBuckets.get(t.len).push(t);
+        }
+        if (earlyEligible) {
+            uniqueNames.add(name);
+            if (!uniqueBuckets.has(t.len)) uniqueBuckets.set(t.len, []);
+            uniqueBuckets.get(t.len).push(t);
+        }
+        if (handEligible || settingsEligible || earlyEligible) {
+            t.earlySearch = inkInput(0, t.w, true);
         }
         templateKeys.add(`${t.color}:${name}`);
         templateNames.add(name);
@@ -202,6 +242,8 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         if (!Array.isArray(meta.templates) || meta.templates.length < 1 || meta.seedMarker?.w !== 9 || meta.seedMarker?.h !== 23) {
             throw new Error("图集应包含至少一张模板与 9×23 化种匣标记");
         }
+        whiteHandSet = new Set(normalizeWhiteHandItems(meta.whiteHandItems) ?? WHITE_HAND_CREATURES);
+        whiteSettingsSet = new Set(normalizeWhiteHandItems(meta.whiteSettingsItems) ?? WHITE_SETTINGS_ITEMS);
         timings.metadataMs = now() - start;
         const atlasStarted = now();
         const { atlasWidth, atlasHeight } = meta;
@@ -228,6 +270,7 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         timings.sliceMs = timings.atlasMs - timings.decodeMs;
         const setupStarted = now();
         lab = createNativeLab(runtime, now, checkCancelled, W);
+        earlyFade = createEarlyFadeInk(runtime, now, checkCancelled, W);
         reader = createPackedBmpReader(runtime, checkCancelled);
         // 末列常驻零，可直接用三通道头编码 BMP，省掉每次 CopyMakeBorder 与 Reshape。
         const normalPackedMat = own(new Mat(13, 36, grayType, zero));
@@ -247,11 +290,14 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         emptyLeft = input(view(lab.ink, 0, 26, 0, 4));
         emptyRight = input(view(lab.ink, 0, 26, 13, 17));
         normalCoarseInput = input(view(lab.ink, 1, 27, 0, W));
-        halfInk = {
+        const halfViews = ink => ({
             mat: own(new Mat(H - 1, W, grayType, zero)),
-            top: input(view(lab.ink, 0, H - 1, 0, W)),
-            bot: input(view(lab.ink, 1, H, 0, W)),
-        };
+            top: input(view(ink, 0, H - 1, 0, W)),
+            bot: input(view(ink, 1, H, 0, W)),
+        });
+        halfInk = halfViews(lab.ink);
+        earlyCoarseInput = input(view(earlyFade.ink, 1, 27, 0, W));
+        earlyHalfInk = halfViews(earlyFade.ink);
         seedViews = {
             input: seedScratchInput, packed: input(own(stack.Reshape(3, 52))),
             shifts: Array.from({ length: 4 }, (_, i) => ({
@@ -291,14 +337,14 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
     }
 
     // 滚动列表停在半像素纵坐标时（如 y=359.5），相邻两行均值可补测 0.5px 纵向相位。
-    function prepareHalfInk() {
-        write(oc, halfInk.mat, dst => oc.Cv2.AddWeighted(halfInk.top, 0.5, halfInk.bot, 0.5, 0, dst));
+    function prepareHalfInk(phase = halfInk) {
+        write(oc, phase.mat, dst => oc.Cv2.AddWeighted(phase.top, 0.5, phase.bot, 0.5, 0, dst));
     }
 
-    function scoreHalf(template, seed) {
+    function scoreHalf(template, seed, phase = halfInk) {
         const left = seed ? SEED_X : 0;
         const right = seed ? LAST_SEED_X + Math.min(SEED_W, template.w) : template.w;
-        return using(halfInk.mat.SubMat(0, H - 1, left, right), sub =>
+        return using(phase.mat.SubMat(0, H - 1, left, right), sub =>
             using(createInput(sub), search => score(search, seed ? template.seed : template.normal, left)));
     }
 
@@ -341,9 +387,9 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         return compact;
     }
 
-    function coarseBytes(seed) {
+    function coarseBytes(seed, coarseInput = normalCoarseInput) {
         if (!seed) {
-            resize(normalCoarseInput, normalCoarse);
+            resize(coarseInput, normalCoarse);
             return unpackCoarse(packedNormal, 13);
         }
         // 右侧 38 列初始为零，四个偏移均只覆盖左侧 102 列。
@@ -355,13 +401,14 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         return unpackCoarse(seedViews.packed, 52);
     }
 
-    function match(bgr, threshold, hand, withPaddedText) {
+    function match(bgr, threshold, mode, withPaddedText) {
         const started = now();
-        const { ink, brightness, ms, ...judged } = lab.convert(bgr, undefined, hand);
-        const seedStart = hand ? 0 : now();
-        const isSeed = !hand && isSeedRow(judged);
+        const whiteBuckets = mode === "hand" ? handBuckets : mode === "settings" ? settingsBuckets : null;
+        const { ink, brightness, ms, ...judged } = lab.convert(bgr, undefined, Boolean(whiteBuckets));
+        const seedStart = whiteBuckets ? 0 : now();
+        const isSeed = !whiteBuckets && isSeedRow(judged);
         const times = {
-            schemeACppLabMs: ms, schemeASeedMs: hand ? 0 : now() - seedStart, schemeACoarseTransferMs: 0,
+            schemeACppLabMs: ms, schemeASeedMs: whiteBuckets ? 0 : now() - seedStart, schemeACoarseTransferMs: 0,
             schemeACoarseRankMs: 0, schemeATop8MatchMs: 0, schemeATotalMs: 0,
         };
         let templateCount = 0;
@@ -370,25 +417,28 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
         let normalDescriptors, seedDescriptors;
         const scores = new Map();
 
-        function scan(seed) {
+        function scan(seed, early, output = scores) {
             let descriptors;
-            for (const len of lengthOrder(seed ? 2 : judged.estLen)) {
+            for (const len of lengthOrder(seed ? 2 : (early ?? judged).estLen)) {
                 checkCancelled();
-                const bucket = hand ? handBuckets.get(len) : buckets.get(bucketKey(judged.colorName, len));
+                const bucket = whiteBuckets ? whiteBuckets.get(len)
+                    : early ? uniqueBuckets.get(len) : buckets.get(bucketKey(judged.colorName, len));
                 if (!bucket?.length) continue;
                 templateCount += bucket.length;
                 let candidates = bucket;
-                // 白手小桶直接跑 NCC，省去粗特征的 BMP 搬运。
-                if (!hand || bucket.length > 8) {
+                // 白色交互小桶直接跑 NCC，省去粗特征的 BMP 搬运。
+                if (!whiteBuckets || bucket.length > 8) {
                     if (!descriptors) {
                         const start = now();
-                        const bytes = coarseBytes(seed);
+                        const bytes = coarseBytes(seed, early ? earlyCoarseInput : normalCoarseInput);
                         times.schemeACoarseTransferMs += now() - start;
                         const rankStart = now();
                         descriptors = Array.from({ length: seed ? 4 : 1 }, (_, i) =>
                             describeCoarse(bytes.subarray(i * COARSE_SIZE, (i + 1) * COARSE_SIZE)));
-                        if (seed) seedDescriptors = descriptors;
-                        else normalDescriptors = descriptors;
+                        if (!early) {
+                            if (seed) seedDescriptors = descriptors;
+                            else normalDescriptors = descriptors;
+                        }
                         times.schemeACoarseRankMs += now() - rankStart;
                     }
                     const rankStart = now();
@@ -396,44 +446,53 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
                     times.schemeACoarseRankMs += now() - rankStart;
                 }
                 const matchStart = now();
-                let lenBest = -Infinity;
+                let lenBest = -Infinity, lenSecond = -Infinity;
                 for (const template of candidates) {
                     checkCancelled();
                     const result = seed ? score(template.seedSearch, template.seed, SEED_X)
-                        : score(template.normalSearch, template.normal, 0);
+                        : score(early ? template.earlySearch : template.normalSearch, template.normal, 0);
                     const { name, itemName, color, len } = template;
-                    if (!scores.has(template) || result.score > scores.get(template).score) {
-                        scores.set(template, { name, itemName, color, len, ...result, seedView: seed });
+                    if (!output.has(template) || result.score > output.get(template).score) {
+                        output.set(template, { name, itemName, color, len, ...result, seedView: seed });
                     }
                     nccCount++;
-                    lenBest = Math.max(lenBest, result.score);
+                    if (result.score > lenBest) {
+                        lenSecond = lenBest;
+                        lenBest = result.score;
+                    } else {
+                        lenSecond = Math.max(lenSecond, result.score);
+                    }
                 }
                 times.schemeATop8MatchMs += now() - matchStart;
                 best = Math.max(best, lenBest);
-                if (lenBest > threshold) break;
+                if (!early && lenBest > threshold) break;
+                if (early && lenBest >= threshold && (lenSecond === -Infinity || lenBest - lenSecond >= 0.06)) break;
             }
         }
 
-        if (judged.brightCount > 0 && (!hand || judged.colorName === "白")) {
+        if (judged.brightCount > 0 && (!whiteBuckets || judged.colorName === "白")) {
             if (isSeed) scan(true);
             if (!isSeed || best < threshold) scan(false);
         }
-        const ranked = [...scores.entries()].sort((a, b) => b[1].score - a[1].score);
-        const topScore = ranked[0]?.[1].score;
-        if (topScore >= 0.65 && topScore < threshold) {
+        function refineHalf(ranked, phase) {
+            const topScore = ranked[0]?.[1].score;
+            if (!(topScore >= 0.65 && topScore < threshold)) return;
             const matchStart = now();
-            prepareHalfInk();
+            prepareHalfInk(phase);
             for (const pair of ranked.slice(0, 2)) {
                 const [template, entry] = pair;
-                if (entry.score < 0.65) break;
+                if (phase === halfInk && entry.score < 0.65) break;
                 checkCancelled();
-                const res = scoreHalf(template, entry.seedView);
+                const res = scoreHalf(template, entry.seedView, phase);
                 nccCount++;
                 if (res.score > entry.score) pair[1] = { ...entry, ...res };
             }
             ranked.sort((a, b) => b[1].score - a[1].score);
             times.schemeATop8MatchMs += now() - matchStart;
         }
+        const rank = entries => [...entries].sort((a, b) => b[1].score - a[1].score);
+        const ranked = rank(scores);
+        refineHalf(ranked, halfInk);
         const initialScore = ranked[0]?.[1].score;
         // 两列错位可把原位 NCC 压到 0.55 以下，用已有的 4 像素粗特征复核候选形状。
         if (withPaddedText && judged.brightCount > 0 && initialScore < threshold
@@ -458,18 +517,38 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
                 times.schemeATop8MatchMs += now() - matchStart - ms;
             });
         }
-        const top1 = ranked[0]?.[1] ?? null;
-        const top2 = ranked[1]?.[1] ?? null;
+        let top1 = ranked[0]?.[1] ?? null;
+        let top2 = ranked[1]?.[1] ?? null;
+        let accepted = top1 !== null && top1.score >= threshold;
+        let earlyFadeAccepted = false;
+        if (!accepted && !isSeed && (judged.brightCount < 80 || judged.coreV < 235 || (whiteBuckets && judged.colorName !== "白"))) {
+            const early = earlyFade.convert(bgr);
+            times.schemeACppLabMs += early.ms;
+            if (early.active) {
+                const earlyScores = new Map();
+                scan(false, early, earlyScores);
+                const earlyRanked = rank(earlyScores);
+                refineHalf(earlyRanked, earlyHalfInk);
+                const first = earlyRanked[0]?.[1], second = earlyRanked[1]?.[1] ?? null;
+                // 跨颜色匹配必须与次名拉开差距，失败时保留原 Lab 结果和墨水。
+                if (first && first.score >= threshold && (!second || first.score - second.score >= 0.06)) {
+                    top1 = { ...first, earlyFade: true };
+                    top2 = second;
+                    accepted = earlyFadeAccepted = true;
+                }
+            }
+        }
         times.schemeATotalMs = now() - started;
         return {
             ...judged, times, top1, top2, isSeed, templateCount, nccCount,
             margin: top1 && top2 ? top1.score - top2.score : null,
-            accepted: top1 !== null && top1.score >= threshold,
+            accepted, earlyFade: earlyFadeAccepted,
         };
     }
 
-    const matchBgr = (bgr, threshold = 0.85, withPaddedText) => match(bgr, threshold, false, withPaddedText);
-    const matchHandBgr = (bgr, threshold = 0.85) => match(bgr, threshold, true);
+    const matchBgr = (bgr, threshold = 0.85, withPaddedText) => match(bgr, threshold, "normal", withPaddedText);
+    const matchHandBgr = (bgr, threshold = 0.85) => match(bgr, threshold, "hand");
+    const matchSettingsBgr = (bgr, threshold = 0.85) => match(bgr, threshold, "settings");
 
     function findTemplate(name, color) {
         name = normalizeText(name);
@@ -480,20 +559,36 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
     function confirmBgr(bgr, template, isSeed, threshold = 0.85, withPaddedText) {
         const row = buckets.get(bucketKey(template.color, template.len))?.find(t => t.name === template.name);
         if (!row) return false;
+        const name = normalizeText(row.name);
         const seed = template.seedView ?? isSeed;
         const judged = lab.convert(bgr);
-        if (!judged.brightCount || judged.colorName !== row.color || (seed && !row.seedSearch)) return false;
-        const raw = (seed ? score(row.seedSearch, row.seed, SEED_X) : score(row.normalSearch, row.normal, 0)).score;
-        if (raw >= threshold) return true;
-        if (raw >= 0.65) {
-            prepareHalfInk();
-            if (scoreHalf(row, seed).score >= threshold) return true;
+        const lowLight = judged.brightCount < 80 || judged.coreV < 235;
+        let labRow = row;
+        // 淡入代表字形可能来自另一稀有度，满亮后用当前合法颜色确认。
+        if (!seed && !lowLight && template.earlyFade && isMultiRarityArtifact(name)
+            && judged.colorName !== row.color && MULTI_RARITY_ARTIFACT_COLORS[name].includes(judged.colorName)) {
+            labRow = buckets.get(bucketKey(judged.colorName, row.len))?.find(t => normalizeText(t.name) === name);
         }
-        return withPaddedText?.((padded, padLeft, padRight) => {
-            if (!padLeft && !padRight) return false;
-            const { ink } = alignedInk(padded);
-            return scoreAligned(ink, row, seed, padLeft, padRight).score >= threshold;
-        }) === true;
+        if (judged.brightCount && judged.colorName === labRow?.color && (!seed || labRow.seedSearch)) {
+            const raw = (seed ? score(labRow.seedSearch, labRow.seed, SEED_X) : score(labRow.normalSearch, labRow.normal, 0)).score;
+            if (raw >= threshold) return true;
+            if (raw >= 0.65) {
+                prepareHalfInk();
+                if (scoreHalf(labRow, seed).score >= threshold) return true;
+            }
+            if (withPaddedText?.((padded, padLeft, padRight) => {
+                if (!padLeft && !padRight) return false;
+                const { ink } = alignedInk(padded);
+                return scoreAligned(ink, labRow, seed, padLeft, padRight).score >= threshold;
+            }) === true) return true;
+        }
+        if (seed || !row.earlySearch || !lowLight) return false;
+        if (!earlyFade.convert(bgr).active) return false;
+        const raw = score(row.earlySearch, row.normal, 0).score;
+        if (raw >= threshold) return true;
+        if (raw < 0.65) return false;
+        prepareHalfInk(earlyHalfInk);
+        return scoreHalf(row, false, earlyHalfInk).score >= threshold;
     }
 
     function withInk(w, action) {
@@ -501,7 +596,7 @@ export function createAtlasMatcher(runtime, now = Date.now, checkCancelled = () 
     }
 
     return {
-        matchBgr, matchHandBgr, confirmBgr, findTemplate, close, timings, templateNames, learnedTemplates,
+        matchBgr, matchHandBgr, matchSettingsBgr, confirmBgr, findTemplate, close, timings, templateNames, learnedTemplates,
         hasTemplate, addLearnedTemplate,
         canLearnColorFor: canLearn, saveLearnedTemplates,
         withInk, readInk: w => withInk(w, reader.read),

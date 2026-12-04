@@ -30,24 +30,39 @@ export function createFadeGuard(graceFrames, now) {
                 since = now();
             }
             count++;
-            return !accepted && graceFrames > 0 && (count <= graceFrames || now() - since < 200);
+            return !accepted && graceFrames > 0 && (count <= graceFrames || now() - since < 260);
         },
     };
 }
 
+function rowAt(f, s, k) {
+    const y = f.y + Math.sign(k) * s(ITEM_STEP_Y * Math.abs(k));
+    return y < s(LIST_TOP_Y) || y > s(LIST_BOTTOM_ROW_Y) ? null : { ...f, y };
+}
+
+export function* probeAdjacentRows(f, s, preferredDir = 0) {
+    const direction = preferredDir || 1;
+    for (const k of [direction, -direction]) {
+        const row = rowAt(f, s, k);
+        if (row) yield { k, row };
+    }
+}
+
+export function isShortInteractionMenu(visibleCount, hasItemRow, scrollbar) {
+    return visibleCount >= 2 && visibleCount < MAX_VISIBLE_ROWS && !hasItemRow && !scrollbar.present;
+}
+
 function* neighborRows(images, frame, f, s, direction) {
     for (let k = 1; k < MAX_VISIBLE_ROWS; k++) {
-        const y = f.y + direction * s(ITEM_STEP_Y * k);
-        if (y < s(LIST_TOP_Y) || y > s(LIST_BOTTOM_ROW_Y)) break;
-        const row = { ...f, y };
-        if (!images.hasRowPill(frame, row)) break;
+        const row = rowAt(f, s, direction * k);
+        if (!row || !images.hasRowPill(frame, row)) break;
         yield { k: direction * k, row };
     }
 }
 
 // 已有滚动方向时优先沿该方向从近到远找，否则先查最近的行。
-export function readVisibleRows(images, frame, f, s, { preferredDir = 0, hasScrollIcon = images.hasScrollIcon(frame) } = {}) {
-    if (!hasScrollIcon) return [];
+export function readVisibleRows(images, frame, f, s, { preferredDir = 0, multiRowList = images.hasScrollIcon(frame) || images.isOffCenterF(f) } = {}) {
+    if (!multiRowList) return [];
     const direction = preferredDir || 1;
     const rows = [...neighborRows(images, frame, f, s, direction), ...neighborRows(images, frame, f, s, -direction)];
     return preferredDir ? rows : rows.sort((a, b) => Math.abs(a.k) - Math.abs(b.k));
@@ -113,19 +128,26 @@ export function createOptimizedPicker(config, hooks) {
         return images.withText(frame, rect, 140 + padLeft + padRight, bgr => action(bgr, padLeft, padRight));
     }
 
-    function match(frame, f, hand = false) {
+    function match(frame, f, mode = "normal") {
         checkCancelled();
-        const ret = images.withText(frame, images.textRect(f, 140), 140, bgr => hand
-            ? matcher.matchHandBgr(bgr, cfg.matchThreshold)
-            : matcher.matchBgr(bgr, cfg.matchThreshold, action => paddedText(frame, f, action)));
+        const ret = images.withText(frame, images.textRect(f, 140), 140, bgr => {
+            if (mode === "hand") return matcher.matchHandBgr(bgr, cfg.matchThreshold);
+            if (mode === "settings") return matcher.matchSettingsBgr(bgr, cfg.matchThreshold);
+            return matcher.matchBgr(bgr, cfg.matchThreshold, action => paddedText(frame, f, action));
+        });
         stats.scheme(ret);
         if (ret) onScheme?.(ret);
         return ret;
     }
 
     function matchHand(frame, f) {
-        const item = fromTemplate(match(frame, f, true));
+        const item = fromTemplate(match(frame, f, "hand"));
         return item ? { ...item, whiteHand: true } : null;
+    }
+
+    function matchSettings(frame, f) {
+        const item = fromTemplate(match(frame, f, "settings"));
+        return item ? { ...item, whiteSettings: true } : null;
     }
 
     function recognizeOcr(frame, f, scheme, leftIcon) {
@@ -172,12 +194,13 @@ export function createOptimizedPicker(config, hooks) {
         else {
             const whiteIcon = images.whiteIconKind(frame, row);
             if (whiteIcon === "hand") item = matchHand(frame, row);
+            else if (whiteIcon === "settings") item = matchSettings(frame, row);
             else if (whiteIcon === "investigate" && investigateTemplate) item = investigate(frame, row);
         }
         return decide(item).allowed ? item : null;
     }
 
-    // 低饱和材料也会堆叠，单色交互和白手活物始终按一件处理。
+    // 低饱和材料也会堆叠，单色交互始终按一件处理。
     function withQuantity(frame, row, item, leftIcon) {
         const bgr = leftIcon !== "monochrome_ui" ? images.readStackBadgeBgr(frame, row) : null;
         const badge = bgr ? stack.read(bgr) : null;
@@ -205,6 +228,10 @@ export function createOptimizedPicker(config, hooks) {
             return leftIcon === "monochrome_ui" && images.whiteIconKind(frame, f) === "hand"
                 && confirmTemplate(frame, f, item.template, false) ? item : null;
         }
+        if (item.whiteSettings) {
+            return leftIcon === "monochrome_ui" && images.whiteIconKind(frame, f) === "settings"
+                && confirmTemplate(frame, f, item.template, false) ? item : null;
+        }
         const wasInvestigate = Boolean(investigateTemplate && item.template === investigateTemplate);
         if (leftIcon === "monochrome_ui" || wasInvestigate) {
             return wasInvestigate && leftIcon === "monochrome_ui"
@@ -223,10 +250,12 @@ export function createOptimizedPicker(config, hooks) {
         const skipped = { status: "skipped", reason: decision.reason, name: item?.name ?? "" };
         if (!canScroll) return skipped;
         if (!list) return { ...skipped, visibleCount: 1 };
-        const { rows, scale } = list;
+        const { rows, scale, s } = list;
         const visibleCount = 1 + rows.length;
         let hasItemRow = leftIcon !== "monochrome_ui";
-        for (const { row, k } of rows) {
+        // 已有独立多行证据时，漏掉行底也要探测相邻槽位，再交给扫掠。
+        const candidates = rows.length ? rows : probeAdjacentRows(f, s, preferredDir);
+        for (const { row, k } of candidates) {
             const rowIcon = images.classifyLeftIcon(frame, row);
             hasItemRow ||= rowIcon !== "monochrome_ui";
             const next = scan(frame, row, rowIcon);
@@ -237,7 +266,7 @@ export function createOptimizedPicker(config, hooks) {
         }
         const scrollbar = list.scrollbar ?? images.readScrollbar(frame);
         // 滚动条用于提示起始方向，短纯交互菜单才用它判断是否需要扫掠。
-        if (!hasItemRow && visibleCount < MAX_VISIBLE_ROWS && !scrollbar.present) {
+        if (isShortInteractionMenu(visibleCount, hasItemRow, scrollbar)) {
             sweep.reset();
             return { ...skipped, visibleCount };
         }
@@ -291,13 +320,14 @@ export function createOptimizedPicker(config, hooks) {
             return { status: "fade_wait" };
         }
         if (stableFFrames < 2 && ++stableFFrames === 2) recovery.reset();
+        const multiRowList = canScroll && (hasScrollIcon || images.isOffCenterF(f));
         let list = null;
-        if (hasScrollIcon) {
-            const rows = readVisibleRows(images, frame, f, s, { preferredDir, hasScrollIcon });
+        if (multiRowList) {
+            const rows = readVisibleRows(images, frame, f, s, { preferredDir, multiRowList });
             const full = rows.length + 1 >= MAX_VISIBLE_ROWS;
             const scrollbar = full ? null : images.readScrollbar(frame);
             if (full || scrollbar.present) lastLongListAt = now();
-            list = { rows, scale, scrollbar };
+            list = { rows, scale, s, scrollbar };
         } else {
             preferredDir = 0;
             sweep.reset();
@@ -316,9 +346,9 @@ export function createOptimizedPicker(config, hooks) {
 
         if (leftIcon === "monochrome_ui") {
             const whiteIcon = images.whiteIconKind(frame, f);
-            if (whiteIcon === "hand") {
+            if (whiteIcon === "hand" || whiteIcon === "settings") {
                 fade.reset();
-                const item = matchHand(frame, f);
+                const item = whiteIcon === "hand" ? matchHand(frame, f) : matchSettings(frame, f);
                 const decision = item ? decide(item) : { reason: "monochrome_ui" };
                 if (decision.allowed) return cfg.confirmIntervalMs > 0 ? { status: "confirm", item, row: f } : ready(item);
                 return lookAhead(frame, f, list, decision, item, leftIcon);

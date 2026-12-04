@@ -5,6 +5,24 @@ const NO_SCROLLBAR = Object.freeze({
     present: false, atTopHint: false, atBottomHint: false, thumbTop: null, thumbBottom: null,
 });
 
+export const isOffCenterF = (f, s) => Math.abs(f.y - s(523)) >= Math.max(4, s(18));
+
+// 三个锚点各自允许一个像素的偏移，靠边时只读取有效坐标。
+export function hasScrollIconNear(s, width, height, matches) {
+    const x = s(1062);
+    const near = (anchor, blue, green, red) => {
+        const y = s(anchor);
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+                const px = x + dx, py = y + dy;
+                if (px >= 0 && px < width && py >= 0 && py < height && matches(px, py, blue, green, red)) return true;
+            }
+        }
+        return false;
+    };
+    return near(537, 44, 233, 255) && near(524, 255, 255, 255) && near(554, 255, 255, 255);
+}
+
 export function createFrameReader(runtime, checkCancelled = () => {}) {
     const { oc, file, host, RecognitionObject } = runtime;
     const cv = oc.Cv2;
@@ -54,7 +72,8 @@ export function createFrameReader(runtime, checkCancelled = () => {}) {
         try {
             const investigate = keep(resources, loadMat("icon_investigate").ExtractChannel(0));
             const hand = keep(resources, loadMat("icon_hand").ExtractChannel(0));
-            icons = { f: loadIcon("F"), l: loadIcon("L"), investigate, hand };
+            const settings = keep(resources, loadMat("icon_settings").ExtractChannel(0));
+            icons = { f: loadIcon("F"), l: loadIcon("L"), investigate, hand, settings };
             return geometry;
         } catch (error) {
             close();
@@ -175,7 +194,7 @@ export function createFrameReader(runtime, checkCancelled = () => {}) {
                     const thin = colored <= Math.round(5 * factor) && wht245 >= Math.round(35 * factor) && ratio >= 0.15;
                     if (colored / count(0, 140) < 0.08) {
                         if (solid || thin) return "monochrome_ui";
-                        // 图标淡入时可能没有满亮像素，留给白手和放大镜的模板复核。
+                        // 图标淡入时可能没有满亮像素，留给白色交互图标的模板复核。
                         if (wht210 >= 150 * factor) return "white_icon_candidate";
                     }
                 }
@@ -207,7 +226,7 @@ export function createFrameReader(runtime, checkCancelled = () => {}) {
         })) === true;
     }
 
-    // 调查和白手共用近白像素的 V 掩码。
+    // 白色交互图标共用近白像素的 V 掩码。
     function withWhiteIconScores(frame, row, action) {
         return withCrop(frame, leftIconRect(row), mat => withBgr(mat, bgr => {
             const mats = [];
@@ -245,11 +264,16 @@ export function createFrameReader(runtime, checkCancelled = () => {}) {
         return withWhiteIconScores(frame, row, score => score(icons.hand) >= 0.85) === true;
     }
 
+    function isSettingsIcon(frame, row) {
+        return withWhiteIconScores(frame, row, score => score(icons.settings) >= 0.85) === true;
+    }
+
     function whiteIconKind(frame, row) {
         return withWhiteIconScores(frame, row, score => {
             // 白手优先确认，调查白名单只对明确的放大镜生效。
             if (score(icons.hand) >= 0.85) return "hand";
-            return score(icons.investigate) >= 0.80 ? "investigate" : null;
+            if (score(icons.investigate) >= 0.80) return "investigate";
+            return score(icons.settings) >= 0.85 ? "settings" : null;
         });
     }
 
@@ -351,24 +375,22 @@ export function createFrameReader(runtime, checkCancelled = () => {}) {
         return withCrop(frame, rect, mat => {
             const code = mat.Channels() === 4 ? oc.ColorConversionCodes.BGRA2GRAY : oc.ColorConversionCodes.BGR2GRAY;
             return using(mat.CvtColor(code), gray =>
-                using(oc.InputArray.Create(gray), input => oc.Cv2.Mean(input).Val0 <= 105));
+                using(oc.InputArray.Create(gray), input => oc.Cv2.Mean(input).Val0 <= 130));
         }) === true;
     }
 
     function hasScrollIcon(frame) {
         const { s } = geometry;
         const mat = frame.srcMat;
-        const x = s(1062);
         const type = mat.Channels() === 4 ? oc.Vec4b : oc.Vec3b;
-        const near = (y, blue, green, red) => {
-            const pixel = mat.Get(type, s(y), x);
-            return Math.abs(pixel.Item0 - blue) <= 10 && Math.abs(pixel.Item1 - green) <= 10
-                && Math.abs(pixel.Item2 - red) <= 10;
-        };
-        return near(537, 44, 233, 255) && near(524, 255, 255, 255) && near(554, 255, 255, 255);
+        return hasScrollIconNear(s, geometry.width, geometry.height, (x, y, blue, green, red) => {
+            const pixel = mat.Get(type, y, x);
+            return Math.abs(pixel.Item0 - blue) <= 15 && Math.abs(pixel.Item1 - green) <= 15
+                && Math.abs(pixel.Item2 - red) <= 15;
+        });
     }
 
-    return { setup, findF, isTransitionF, gate, textRect, textRectPadded, withText, classifyLeftIcon,
-        isInvestigateIcon, isHandIcon, whiteIconKind, readStackBadgeBgr, readScrollbar, captureListThumb,
+    return { setup, findF, isTransitionF, isOffCenterF: f => isOffCenterF(f, geometry.s), gate, textRect, textRectPadded, withText, classifyLeftIcon,
+        isInvestigateIcon, isHandIcon, isSettingsIcon, whiteIconKind, readStackBadgeBgr, readScrollbar, captureListThumb,
         hasRowPill, hasScrollIcon, close };
 }
